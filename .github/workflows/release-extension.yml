@@ -1,0 +1,458 @@
+name: chrome-extension-release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# ============================================================================
+# JOB 1
+# Resolve environment from the GitHub branch
+#
+# Branch mapping:
+#   release/development -> dev
+#   hotfix/*            -> dev
+#   feature/*           -> dev
+#   release/sandbox     -> poc
+#   release/stage       -> sit
+#   release/uat         -> uat
+#   main                -> prod
+# ============================================================================
+
+jobs:
+
+  resolve-environment:
+
+    name: Resolve deployment environment
+
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+
+    outputs:
+      environment: ${{ steps.resolve.outputs.environment }}
+      branch: ${{ steps.resolve.outputs.branch }}
+
+    steps:
+
+      # ----------------------------------------------------------------------
+      # Resolve environment from branch
+      # ----------------------------------------------------------------------
+
+      - name: Resolve environment from branch
+        id: resolve
+        shell: bash
+
+        env:
+          BRANCH: ${{ github.ref_name }}
+
+        run: |
+          set -euo pipefail
+
+          echo "GitHub branch: $BRANCH"
+
+          case "$BRANCH" in
+
+            release/development)
+              ENVIRONMENT="dev"
+              ;;
+
+            hotfix/*)
+              ENVIRONMENT="dev"
+              ;;
+
+            feature/*)
+              ENVIRONMENT="dev"
+              ;;
+
+            release/sandbox)
+              ENVIRONMENT="poc"
+              ;;
+
+            release/stage)
+              ENVIRONMENT="sit"
+              ;;
+
+            release/uat)
+              ENVIRONMENT="uat"
+              ;;
+
+            main)
+              ENVIRONMENT="prod"
+              ;;
+
+            *)
+              echo "::error::Branch '$BRANCH' is not allowed for deployment."
+              echo "::error::Allowed branches:"
+              echo "::error::  release/development"
+              echo "::error::  hotfix/*"
+              echo "::error::  feature/*"
+              echo "::error::  release/stage"
+              echo "::error::  release/sandbox"
+              echo "::error::  release/uat"
+              echo "::error::  main"
+              exit 1
+              ;;
+
+          esac
+
+          echo "=========================================="
+          echo "Deployment Resolution"
+          echo "=========================================="
+          echo "Branch      : $BRANCH"
+          echo "Environment : $ENVIRONMENT"
+          echo "=========================================="
+
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
+
+
+# ============================================================================
+# JOB 2
+# Build and deploy Chrome extension to S3
+# ============================================================================
+
+  deploy:
+
+    name: Deploy extension to ${{ needs.resolve-environment.outputs.environment }}
+
+    needs:
+      - resolve-environment
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 30
+
+    # ------------------------------------------------------------------------
+    # GitHub Environment
+    #
+    # Environment is automatically resolved from the branch.
+    #
+    # release/development    -> GitHub Environment: dev
+    # hotfix/*               -> GitHub Environment: dev
+    # feature/*              -> GitHub Environment: dev
+    # release/sandbox        -> GitHub Environment: poc
+    # release/stage          -> GitHub Environment: sit
+    # release/uat            -> GitHub Environment: uat
+    # main                   -> GitHub Environment: prod
+    #
+    # Configure required reviewers for prod under:
+    # Repository -> Settings -> Environments -> prod
+    # ------------------------------------------------------------------------
+
+    environment:
+      name: ${{ needs.resolve-environment.outputs.environment }}
+
+    # ------------------------------------------------------------------------
+    # Prevent simultaneous deployments to the same environment.
+    # ------------------------------------------------------------------------
+
+    concurrency:
+      group: extension-deployment-${{ needs.resolve-environment.outputs.environment }}
+      cancel-in-progress: false
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+
+      # ======================================================================
+      # DEPLOYMENT INFORMATION
+      # ======================================================================
+
+      - name: Deployment information
+        shell: bash
+
+        env:
+          BRANCH: ${{ needs.resolve-environment.outputs.branch }}
+          ENVIRONMENT: ${{ needs.resolve-environment.outputs.environment }}
+          COMMIT_SHA: ${{ github.sha }}
+
+        run: |
+          echo "=========================================="
+          echo "Deployment Information"
+          echo "=========================================="
+          echo "Repository  : $GITHUB_REPOSITORY"
+          echo "Branch      : $BRANCH"
+          echo "Commit-ID   : $COMMIT_SHA"
+          echo "Environment : $ENVIRONMENT"
+          echo "=========================================="
+
+
+      # ======================================================================
+      # VALIDATE REQUIRED CONFIGURATION
+      # ======================================================================
+      - name: Validate required configuration
+        shell: bash
+        env:
+          TARGET_ENV: ${{ needs.resolve-environment.outputs.environment }}
+        run: |
+          set -euo pipefail
+
+          missing=0
+
+          check() {
+            local name="$1"
+            local value="$2"
+
+            if [[ -z "$value" ]]; then
+              echo "::error::Missing required variable '$name' for environment '$TARGET_ENV'"
+              missing=1
+            fi
+          }
+
+          echo "Validating AWS/S3 configuration..."
+
+          check "AWS_REGION"          "${{ vars.AWS_REGION }}"
+          check "S3_BUCKET"           "${{ vars.S3_BUCKET }}"
+          check "AWS_ROLE_ARN"        "${{ secrets.AWS_ROLE_ARN }}"
+
+          echo "Validating extension configuration..."
+          check "EXTENSION_ID"        "${{ vars.EXTENSION_ID }}"
+          check "DOWNLOAD_BASE_URL"   "${{ vars.DOWNLOAD_BASE_URL }}"
+          check "EXTENSION_PEM"       "${{ secrets.EXTENSION_PEM }}"
+
+          # Environment-specific configuration
+          case "$TARGET_ENV" in
+
+            dev)
+
+              ;;
+
+            poc)
+
+              ;;
+
+            sit)
+
+              ;;
+
+            uat)
+
+              ;;
+
+            prod)
+
+              ;;
+
+            *)
+              echo "::error::Unknown environment '$TARGET_ENV'"
+              missing=1
+              ;;
+
+          esac
+
+          if [[ "$missing" -ne 0 ]]; then
+            echo "::error::Required configuration validation failed."
+            exit 1
+          fi
+
+          echo "All required configuration values are present."
+
+
+      # ======================================================================
+      # Checkout selected branch
+      # ======================================================================
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      # ======================================================================
+      # UPDATE MANIFEST
+      # ======================================================================
+      - name: Update manifest.json
+        shell: bash
+
+        env:
+          DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
+
+        run: |
+          set -euo pipefail
+
+          test -f ./my-extension/manifest.json
+
+          BASE_VERSION="$(jq -r '.version' ./my-extension/manifest.json | cut -d. -f1-2)"
+          VERSION="${BASE_VERSION}.${GITHUB_RUN_NUMBER}"
+          UPDATE_URL="${DOWNLOAD_BASE_URL}/update.xml"
+
+          jq \
+            --arg VERSION "$VERSION" \
+            --arg UPDATE_URL "$UPDATE_URL" \
+            '
+            .version = $VERSION
+            | .update_url = $UPDATE_URL
+            ' \
+            ./my-extension/manifest.json \
+            > ./my-extension/manifest.tmp.json
+
+          mv ./my-extension/manifest.tmp.json ./my-extension/manifest.json
+
+
+      # ======================================================================
+      # VERIFY MANIFEST
+      # ======================================================================
+
+      - name: Verify manifest.json
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          jq empty ./my-extension/manifest.json
+
+          cat ./my-extension/manifest.json
+
+          echo "manifest.json is valid JSON."
+
+
+      # ======================================================================
+      # GET COMMIT HASH AND VERSION
+      # ======================================================================
+
+      - name: Get commit hash and version
+        id: commit
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          COMMIT_SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          VERSION="$(jq -r '.version' ./my-extension/manifest.json)"
+          CRX_NAME="extension-${VERSION}.crx"
+
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "crx_name=$CRX_NAME" >> "$GITHUB_OUTPUT"
+
+          echo "Commit SHA : $COMMIT_SHA"
+          echo "Short SHA  : $SHORT_SHA"
+          echo "Version    : $VERSION"
+          echo "CRX file   : $CRX_NAME"
+
+      # ======================================================================
+      # CONFIGURE AWS CREDENTIALS USING GITHUB OIDC
+      # ======================================================================
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+
+      # ======================================================================
+      # PACK, SIGN AND PUSH .CRX TO S3
+      # ======================================================================
+      - name: Pack, sign and push .crx to S3
+        id: build-crx
+        shell: bash
+
+        env:
+          S3_BUCKET: ${{ vars.S3_BUCKET }}
+          DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
+          EXTENSION_PEM: ${{ secrets.EXTENSION_PEM }}
+          CRX_NAME: ${{ steps.commit.outputs.crx_name }}
+
+        run: |
+          set -euo pipefail
+
+          CRX_KEY="packages/${CRX_NAME}"
+          CRX_URL="${DOWNLOAD_BASE_URL}/${CRX_KEY}"
+
+          echo "Bucket   : $S3_BUCKET"
+          echo "CRX key  : $CRX_KEY"
+          echo "CRX URL  : $CRX_URL"
+
+          # Does this version already exist? Never overwrite it.
+          if aws s3api head-object \
+              --bucket "$S3_BUCKET" \
+              --key "$CRX_KEY" >/dev/null 2>&1; then
+            echo "$CRX_NAME already exists in S3. Skipping pack and push."
+          else
+          # Check extension folder
+           test -f ./my-extension/manifest.json
+
+          # Sign extension (pack ./my-extension into .crx)
+           echo "$EXTENSION_PEM" > key.pem
+           npx --yes crx3@1.1.3 -p key.pem -o "$CRX_NAME" ./my-extension
+           rm -f key.pem
+           test -s "$CRX_NAME"
+
+          # Push .crx
+           aws s3 cp "$CRX_NAME" "s3://$S3_BUCKET/$CRX_KEY" \
+             --content-type "application/x-chrome-extension"
+          fi
+
+          echo "crx_key=$CRX_KEY" >> "$GITHUB_OUTPUT"
+          echo "crx_url=$CRX_URL" >> "$GITHUB_OUTPUT"
+
+
+      # ======================================================================
+      # DEPLOY UPDATE.XML TO S3
+      # ======================================================================
+
+      - name: Deploy update.xml
+        shell: bash
+
+        env:
+          S3_BUCKET: ${{ vars.S3_BUCKET }}
+          EXTENSION_ID: ${{ vars.EXTENSION_ID }}
+          VERSION: ${{ steps.commit.outputs.version }}
+          CRX_URL: ${{ steps.build-crx.outputs.crx_url }}
+
+        run: |
+          set -euo pipefail
+
+          cat > update.xml <<EOF
+          <?xml version='1.0' encoding='UTF-8'?>
+          <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
+            <app appid='${EXTENSION_ID}'>
+              <updatecheck codebase='${CRX_URL}' version='${VERSION}' />
+            </app>
+          </gupdate>
+          EOF
+
+          cat update.xml
+
+          aws s3 cp update.xml "s3://$S3_BUCKET/update.xml" \
+            --content-type "text/xml" \
+            --cache-control "no-cache"
+
+          echo "update.xml deployed successfully."
+
+
+      # ======================================================================
+      # DEPLOYMENT SUMMARY
+      # ======================================================================
+
+      - name: Deployment summary
+        shell: bash
+
+        env:
+          BRANCH: ${{ needs.resolve-environment.outputs.branch }}
+          ENVIRONMENT: ${{ needs.resolve-environment.outputs.environment }}
+          COMMIT_SHA: ${{ steps.commit.outputs.commit_sha }}
+          VERSION: ${{ steps.commit.outputs.version }}
+          CRX_KEY: ${{ steps.build-crx.outputs.crx_key }}
+          CRX_URL: ${{ steps.build-crx.outputs.crx_url }}
+
+        run: |
+          {
+            echo "## Chrome Extension Deployment"
+            echo ""
+            echo "- Environment: \`$ENVIRONMENT\`"
+            echo "- Branch: \`$BRANCH\`"
+            echo "- Commit: \`$COMMIT_SHA\`"
+            echo "- Version: \`$VERSION\`"
+            echo "- File: \`$CRX_KEY\`"
+            echo "- Download URL: \`$CRX_URL\`"
+            echo "- Deployment: **Successful**"
+            echo " <sub>$(date -u '+%d %b %Y, %H:%M:%S UTC' | tr '[:upper:]' '[:lower:]')</sub>"
+          } >> "$GITHUB_STEP_SUMMARY"
