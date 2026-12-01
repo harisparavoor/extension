@@ -208,6 +208,7 @@ jobs:
 
           check "AWS_REGION"          "${{ vars.AWS_REGION }}"
           check "S3_BUCKET"           "${{ vars.S3_BUCKET }}"
+          check "S3_PREFIX"           "${{ vars.S3_PREFIX }}"
           check "AWS_ROLE_ARN"        "${{ secrets.AWS_ROLE_ARN }}"
 
           echo "Validating extension configuration..."
@@ -269,6 +270,7 @@ jobs:
 
         env:
           DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
+          S3_PREFIX: ${{ vars.S3_PREFIX }}
 
         run: |
           set -euo pipefail
@@ -277,7 +279,7 @@ jobs:
 
           BASE_VERSION="$(jq -r '.version' ./my-extension/manifest.json | cut -d. -f1-2)"
           VERSION="${BASE_VERSION}.${GITHUB_RUN_NUMBER}"
-          UPDATE_URL="${DOWNLOAD_BASE_URL}/update.xml"
+          UPDATE_URL="${DOWNLOAD_BASE_URL}/${S3_PREFIX}/update.xml"
 
           jq \
             --arg VERSION "$VERSION" \
@@ -356,6 +358,7 @@ jobs:
 
         env:
           S3_BUCKET: ${{ vars.S3_BUCKET }}
+          S3_PREFIX: ${{ vars.S3_PREFIX }}
           DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
           EXTENSION_PEM: ${{ secrets.EXTENSION_PEM }}
           CRX_NAME: ${{ steps.commit.outputs.crx_name }}
@@ -363,10 +366,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          CRX_KEY="packages/${CRX_NAME}"
+          CRX_KEY="${S3_PREFIX}/packages/${CRX_NAME}"
           CRX_URL="${DOWNLOAD_BASE_URL}/${CRX_KEY}"
 
           echo "Bucket   : $S3_BUCKET"
+          echo "Prefix   : $S3_PREFIX"
           echo "CRX key  : $CRX_KEY"
           echo "CRX URL  : $CRX_URL"
 
@@ -403,6 +407,7 @@ jobs:
 
         env:
           S3_BUCKET: ${{ vars.S3_BUCKET }}
+          S3_PREFIX: ${{ vars.S3_PREFIX }}
           EXTENSION_ID: ${{ vars.EXTENSION_ID }}
           VERSION: ${{ steps.commit.outputs.version }}
           CRX_URL: ${{ steps.build-crx.outputs.crx_url }}
@@ -421,7 +426,7 @@ jobs:
 
           cat update.xml
 
-          aws s3 cp update.xml "s3://$S3_BUCKET/update.xml" \
+          aws s3 cp update.xml "s3://$S3_BUCKET/$S3_PREFIX/update.xml" \
             --content-type "text/xml" \
             --cache-control "no-cache"
 
@@ -442,6 +447,8 @@ jobs:
           VERSION: ${{ steps.commit.outputs.version }}
           CRX_KEY: ${{ steps.build-crx.outputs.crx_key }}
           CRX_URL: ${{ steps.build-crx.outputs.crx_url }}
+          S3_PREFIX: ${{ vars.S3_PREFIX }}
+          DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
 
         run: |
           {
@@ -452,7 +459,9 @@ jobs:
             echo "- Commit: \`$COMMIT_SHA\`"
             echo "- Version: \`$VERSION\`"
             echo "- File: \`$CRX_KEY\`"
+            echo "- S3 prefix: \`$S3_PREFIX\`"
             echo "- Download URL: \`$CRX_URL\`"
+            echo "- Update URL: \`$DOWNLOAD_BASE_URL/$S3_PREFIX/update.xml\`"
             echo "- Deployment: **Successful**"
             echo " <sub>$(date -u '+%d %b %Y, %H:%M:%S UTC' | tr '[:upper:]' '[:lower:]')</sub>"
           } >> "$GITHUB_STEP_SUMMARY"
