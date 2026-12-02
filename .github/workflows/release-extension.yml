@@ -429,7 +429,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          CRX_KEY="${App_name}/${S3_PREFIX}/packages/${CRX_NAME}"
+          CRX_KEY="${APP_NAME}/${S3_PREFIX}/packages/${CRX_NAME}"
           CRX_URL="${DOWNLOAD_BASE_URL}/${CRX_KEY}"
 
           echo "Bucket   : $S3_BUCKET"
