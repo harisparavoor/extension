@@ -222,7 +222,7 @@ jobs:
           check "API_CLIENT_ID"       "${{ vars.API_CLIENT_ID }}"
           check "API_SCOPE"           "${{ vars.API_SCOPE }}"
           check "API_BASE_URL"        "${{ vars.API_BASE_URL }}"
-          check "VITRO_URLS"          "${{ vars.VITRO_URLS1 }}"
+          check "VITRO_URLS"          "${{ vars.VITRO_URLS }}"
 
           # Environment-specific configuration
           case "$TARGET_ENV" in
