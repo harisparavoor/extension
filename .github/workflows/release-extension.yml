@@ -421,7 +421,7 @@ jobs:
         shell: bash
 
         env:
-          APP_NAME: cally-vitro-extension
+          APP_NAME:  "cally-vitro-extension"
           S3_BUCKET: ${{ vars.S3_BUCKET }}
           S3_PREFIX: ${{ vars.S3_PREFIX }}
           DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
@@ -471,7 +471,7 @@ jobs:
         shell: bash
 
         env:
-          APP_NAME: cally-vitro-extension
+          APP_NAME: "cally-vitro-extension"
           S3_BUCKET: ${{ vars.S3_BUCKET }}
           S3_PREFIX: ${{ vars.S3_PREFIX }}
           EXTENSION_ID: ${{ vars.EXTENSION_ID }}
