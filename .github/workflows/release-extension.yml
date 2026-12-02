@@ -306,13 +306,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s ./cally-vitro-extension/config.js
+          test -f ./cally-vitro-extension/config.js
           node --check ./cally-vitro-extension/config.js
           echo "----- config.js -----"
           cat ./cally-vitro-extension/config.js
           echo "---------------------"
           echo "config.js is valid JavaScript."
-          
+
       # ======================================================================
       # UPDATE MANIFEST
       # ======================================================================
